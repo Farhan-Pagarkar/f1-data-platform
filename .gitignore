@@ -20,7 +20,7 @@ env/
 .env.*
 !.env.example
 
-# FastF1 local cache (regenerated automatically on demand)
+# Local API cache (OpenF1 JSON and FastF1 cache)
 .fastf1_cache/
 
 # Data files (keep directory placeholders tracked)

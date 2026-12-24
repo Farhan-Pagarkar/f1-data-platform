@@ -1,4 +1,4 @@
-"""Unit tests for FastF1 ingestion helpers using mocked sessions (no network)."""
+"""Unit tests for FastF1 and OpenF1 ingestion helpers (no network)."""
 
 from pathlib import Path
 from types import SimpleNamespace

@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "f1-telemetry-intelligence"
 version = "0.1.0"
-description = "F1 Telemetry Intelligence Platform — Milestone 1: FastF1 ingestion, profiling, and raw Parquet storage."
+description = "F1 Telemetry Intelligence Platform: OpenF1/FastF1 ingestion, profiling, and raw Parquet storage."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "MIT"
 authors = [
-    {name = "Farhan Pagarkar", email = "farhanpagarkar0917@gmail.com"},
+    {name = "Farhan Pagarkar"},
 ]
 dependencies = [
     "fastf1>=3.4,<4.0",

@@ -62,6 +62,7 @@ def _get_json(
     for attempt in range(1, max_retries + 1):
         try:
             response = http.get(url, params=params if not raw_query else None, timeout=timeout)
+            # OpenF1 returns 404 instead of an empty list when a time window has no rows.
             if response.status_code == 404 and empty_on_404:
                 logger.info("OpenF1 returned 404 (no rows in window) for %s", endpoint)
                 return []

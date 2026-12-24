@@ -1,4 +1,4 @@
-"""CLI entrypoint for Milestone 1 telemetry ingestion and profiling."""
+"""CLI entrypoint for telemetry ingestion and profiling."""
 
 from __future__ import annotations
 
