@@ -36,3 +36,6 @@ data/processed/*.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Local agent instructions
+AGENTS.md

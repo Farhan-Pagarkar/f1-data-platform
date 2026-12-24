@@ -23,7 +23,6 @@ Raw extracts use Parquet (Snappy) instead of CSV or raw JSON because telemetry i
 
 ```text
 f1-data-platform/
-├── AGENTS.md               # Writing, comment, doc, and commit conventions
 ├── data/
 │   ├── processed/          # Reserved for future normalized outputs (gitignored)
 │   └── raw/                # Raw Parquet telemetry extracts (gitignored)
