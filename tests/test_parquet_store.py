@@ -6,8 +6,13 @@ import pandas as pd
 import pytest
 
 from telemetry_platform.storage import (
+    build_drivers_filename,
+    build_processed_telemetry_filename,
     build_raw_filename,
+    read_parquet_with_metadata,
     read_raw_telemetry,
+    save_drivers_metadata,
+    save_processed_telemetry,
     save_raw_telemetry,
 )
 
@@ -68,3 +73,61 @@ def test_save_raw_telemetry_rejects_empty_dataframe(tmp_path: Path) -> None:
 def test_save_raw_telemetry_rejects_missing_metadata(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Missing required metadata"):
         save_raw_telemetry(_sample_df(), tmp_path, {"season": "2024"})
+
+
+def test_processed_telemetry_and_drivers_round_trip(tmp_path: Path) -> None:
+    telemetry_df = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(["2024-03-02T15:00:00Z"], utc=True).as_unit("ns"),
+            "session_key": pd.Series([9472], dtype="Int64"),
+            "meeting_key": pd.Series([1229], dtype="Int64"),
+            "driver_number": pd.Series([1], dtype="Int64"),
+            "speed_kph": pd.Series([300.0], dtype="Float64"),
+            "rpm": pd.Series([11500], dtype="Int64"),
+            "gear": pd.Series([8], dtype="Int64"),
+            "throttle_pct": pd.Series([100.0], dtype="Float64"),
+            "brake_pressed": pd.Series([False], dtype="boolean"),
+            "drs_status": pd.Series([12], dtype="Int64"),
+            "source": pd.Series(["openf1"], dtype="string"),
+        }
+    )
+    drivers_df = pd.DataFrame(
+        {
+            "driver_number": pd.Series([1], dtype="Int64"),
+            "full_name": pd.Series(["Max VERSTAPPEN"], dtype="string"),
+            "name_acronym": pd.Series(["VER"], dtype="string"),
+            "team_name": pd.Series(["Red Bull Racing"], dtype="string"),
+            "team_colour": pd.Series(["3671C6"], dtype="string"),
+            "session_key": pd.Series([9472], dtype="Int64"),
+            "meeting_key": pd.Series([1229], dtype="Int64"),
+        }
+    )
+    meta = {
+        "season": "2024",
+        "event": "Bahrain Grand Prix",
+        "session": "R",
+        "source": "openf1",
+        "session_key": "9472",
+        "meeting_key": "1229",
+    }
+
+    assert build_processed_telemetry_filename(2024, "Bahrain Grand Prix", "R") == (
+        "2024_bahrain-grand-prix_r_telemetry.parquet"
+    )
+    assert build_drivers_filename(2024, "Bahrain Grand Prix", "R") == (
+        "2024_bahrain-grand-prix_r_drivers.parquet"
+    )
+
+    t_path = save_processed_telemetry(telemetry_df, tmp_path, meta)
+    d_path = save_drivers_metadata(drivers_df, tmp_path, meta)
+
+    loaded_t, meta_t = read_parquet_with_metadata(t_path)
+    loaded_d, meta_d = read_parquet_with_metadata(d_path)
+
+    pd.testing.assert_frame_equal(loaded_t, telemetry_df)
+    pd.testing.assert_frame_equal(loaded_d, drivers_df)
+    assert meta_t["dataset_type"] == "processed_telemetry"
+    assert meta_t["schema_version"] == "1.0.0"
+    assert meta_t["row_count"] == "1"
+    assert meta_d["dataset_type"] == "drivers_metadata"
+    assert meta_d["session_key"] == "9472"

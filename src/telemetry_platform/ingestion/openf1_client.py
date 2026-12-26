@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -50,10 +51,10 @@ def _get_json(
     raw_query: str | None = None,
     *,
     timeout: float = 30.0,
-    max_retries: int = 3,
+    max_retries: int = 5,
     empty_on_404: bool = False,
 ) -> list[dict[str, Any]]:
-    """Fetch a JSON list from OpenF1 with simple backoff for transient rate limits."""
+    """Fetch a JSON list from OpenF1 with retry/backoff for transient errors and 429 limits."""
     url = f"{OPENF1_BASE_URL}/{endpoint}"
     if raw_query:
         url = f"{url}?{raw_query}"
@@ -67,7 +68,11 @@ def _get_json(
                 logger.info("OpenF1 returned 404 (no rows in window) for %s", endpoint)
                 return []
             if response.status_code == 429 and attempt < max_retries:
-                wait_s = 2.0 * attempt
+                retry_after = getattr(response, "headers", {}).get("Retry-After")
+                if retry_after and str(retry_after).isdigit():
+                    wait_s = min(float(retry_after), 60.0)
+                else:
+                    wait_s = min(5.0 * (2 ** (attempt - 1)), 30.0)
                 logger.warning("OpenF1 rate limit (429) on %s; retrying in %.1fs", endpoint, wait_s)
                 time.sleep(wait_s)
                 continue
@@ -254,11 +259,170 @@ def _parse_iso_utc(value: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+@dataclass(frozen=True)
+class DriverExtractionResult:
+    """Extraction outcome for a single participating driver."""
+
+    driver_number: int
+    name_acronym: str | None
+    full_name: str | None
+    status: str  # "ok", "empty", or "failed"
+    row_count: int
+    error: str | None = None
+    from_cache: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class MultiDriverExtraction:
+    """Collected telemetry and per-driver outcomes for an OpenF1 session."""
+
+    session_bundle: dict[str, Any]
+    drivers: list[dict[str, Any]]
+    telemetry_by_driver: dict[int, pd.DataFrame]
+    results: list[DriverExtractionResult]
+
+    @property
+    def has_failures(self) -> bool:
+        return any(r.status == "failed" for r in self.results)
+
+    @property
+    def has_empty(self) -> bool:
+        return any(r.status == "empty" for r in self.results)
+
+
+def _deduplicate_drivers(drivers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate participating drivers by driver_number in ascending order."""
+    by_number: dict[int, dict[str, Any]] = {}
+    for entry in drivers:
+        raw_number = entry.get("driver_number")
+        if raw_number is None:
+            continue
+        driver_number = int(raw_number)
+        if driver_number not in by_number:
+            by_number[driver_number] = entry
+    return [by_number[num] for num in sorted(by_number)]
+
+
+def extract_openf1_session_telemetry(
+    session_bundle: dict[str, Any],
+    *,
+    chunk_minutes: int = 30,
+    request_interval_s: float = 0.5,
+    http: requests.Session | None = None,
+) -> MultiDriverExtraction:
+    """Fetch raw car_data sequentially for every participating driver in a session.
+
+    Per-driver failures are recorded and logged rather than silently treated as complete.
+    """
+    session_info = session_bundle["session"]
+    session_key = int(session_info["session_key"])
+    cache_dir = Path(session_bundle["cache_dir"])
+    unique_drivers = _deduplicate_drivers(session_bundle.get("drivers", []))
+
+    if not unique_drivers:
+        raise TelemetryIngestionError(
+            f"No participating drivers found for OpenF1 session_key={session_key}."
+        )
+
+    session_http = http or requests.Session()
+    telemetry_by_driver: dict[int, pd.DataFrame] = {}
+    results: list[DriverExtractionResult] = []
+
+    logger.info(
+        "Starting multi-driver OpenF1 extraction for session_key=%d (%d drivers)",
+        session_key,
+        len(unique_drivers),
+    )
+
+    for entry in unique_drivers:
+        driver_number = int(entry["driver_number"])
+        acronym = str(entry["name_acronym"]).strip().upper() if entry.get("name_acronym") else None
+        full_name = str(entry["full_name"]).strip() if entry.get("full_name") else None
+        cache_file = cache_dir / f"car_data_{session_key}_{driver_number}.json"
+        was_cached = cache_file.exists()
+
+        try:
+            # Lookup by driver number so entries missing name_acronym still work.
+            df = extract_openf1_driver_telemetry(
+                session_bundle,
+                str(driver_number),
+                chunk_minutes=chunk_minutes,
+                request_interval_s=request_interval_s,
+                http=session_http,
+            )
+        except TelemetryIngestionError as exc:
+            logger.error(
+                "Failed extracting OpenF1 telemetry for driver #%d (%s): %s",
+                driver_number,
+                acronym or "unknown",
+                exc,
+            )
+            results.append(
+                DriverExtractionResult(
+                    driver_number=driver_number,
+                    name_acronym=acronym,
+                    full_name=full_name,
+                    status="failed",
+                    row_count=0,
+                    error=str(exc),
+                    from_cache=False,
+                )
+            )
+            continue
+
+        if df.empty:
+            results.append(
+                DriverExtractionResult(
+                    driver_number=driver_number,
+                    name_acronym=acronym,
+                    full_name=full_name,
+                    status="empty",
+                    row_count=0,
+                    from_cache=was_cached,
+                )
+            )
+            continue
+
+        telemetry_by_driver[driver_number] = df
+        results.append(
+            DriverExtractionResult(
+                driver_number=driver_number,
+                name_acronym=acronym,
+                full_name=full_name,
+                status="ok",
+                row_count=int(len(df)),
+                from_cache=was_cached,
+            )
+        )
+
+    ok_count = sum(1 for r in results if r.status == "ok")
+    empty_count = sum(1 for r in results if r.status == "empty")
+    failed_count = sum(1 for r in results if r.status == "failed")
+    logger.info(
+        "Completed multi-driver extraction for session_key=%d: ok=%d, empty=%d, failed=%d",
+        session_key,
+        ok_count,
+        empty_count,
+        failed_count,
+    )
+
+    return MultiDriverExtraction(
+        session_bundle=session_bundle,
+        drivers=unique_drivers,
+        telemetry_by_driver=telemetry_by_driver,
+        results=results,
+    )
+
+
 def extract_openf1_driver_telemetry(
     session_bundle: dict[str, Any],
     driver: str,
     *,
-    chunk_minutes: int = 15,
+    chunk_minutes: int = 30,
+    request_interval_s: float = 0.5,
     http: requests.Session | None = None,
 ) -> pd.DataFrame:
     """Fetch raw car_data telemetry for one driver across the full session in UTC chunks.
@@ -311,6 +475,8 @@ def extract_openf1_driver_telemetry(
         chunk = _get_json(session_http, "car_data", raw_query=raw_query, empty_on_404=True)
         all_rows.extend(chunk)
         window_start = window_end
+        if window_start < end_dt and request_interval_s > 0:
+            time.sleep(request_interval_s)
 
     if not all_rows:
         logger.warning(

@@ -16,6 +16,7 @@ DEFAULT_SOURCE = "openf1"
 SUPPORTED_SOURCES = ("openf1", "fastf1")
 DEFAULT_CACHE_DIR = Path(".fastf1_cache")
 DEFAULT_RAW_DIR = Path("data/raw")
+DEFAULT_PROCESSED_DIR = Path("data/processed")
 
 # FastF1 provides high-frequency car telemetry starting from the 2018 season.
 MIN_TELEMETRY_SEASON = 2018
@@ -32,6 +33,7 @@ class SessionConfig:
     source: str = DEFAULT_SOURCE
     cache_dir: Path = DEFAULT_CACHE_DIR
     raw_dir: Path = DEFAULT_RAW_DIR
+    processed_dir: Path = DEFAULT_PROCESSED_DIR
 
     def __post_init__(self) -> None:
         if not isinstance(self.season, int) or isinstance(self.season, bool):
@@ -67,6 +69,7 @@ class SessionConfig:
         object.__setattr__(self, "source", cleaned_source)
         object.__setattr__(self, "cache_dir", Path(self.cache_dir))
         object.__setattr__(self, "raw_dir", Path(self.raw_dir))
+        object.__setattr__(self, "processed_dir", Path(self.processed_dir))
 
     def to_metadata(self) -> dict[str, str]:
         """Return string-valued metadata identifying the extracted dataset."""
@@ -88,6 +91,7 @@ def load_session_config(
     source: str | None = None,
     cache_dir: str | Path | None = None,
     raw_dir: str | Path | None = None,
+    processed_dir: str | Path | None = None,
     dotenv_path: str | Path | None = None,
 ) -> SessionConfig:
     """Build a SessionConfig from explicit args, environment variables (.env), and defaults."""
@@ -112,6 +116,11 @@ def load_session_config(
         if raw_dir is not None
         else Path(os.getenv("F1_RAW_DIR", str(DEFAULT_RAW_DIR)))
     )
+    resolved_processed = (
+        Path(processed_dir)
+        if processed_dir is not None
+        else Path(os.getenv("F1_PROCESSED_DIR", str(DEFAULT_PROCESSED_DIR)))
+    )
 
     return SessionConfig(
         season=resolved_season,
@@ -121,4 +130,5 @@ def load_session_config(
         source=resolved_source,
         cache_dir=resolved_cache,
         raw_dir=resolved_raw,
+        processed_dir=resolved_processed,
     )

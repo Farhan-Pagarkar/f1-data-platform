@@ -27,9 +27,11 @@ env/
 data/raw/*.parquet
 data/raw/*.csv
 data/raw/*.json
+data/raw/*.md
 data/processed/*.parquet
 data/processed/*.csv
 data/processed/*.json
+data/processed/*.md
 
 # OS / Editor
 .DS_Store
