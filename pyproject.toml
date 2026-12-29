@@ -20,6 +20,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "requests>=2.30",
     "confluent-kafka>=2.6,<3.0",
+    "psycopg[binary]>=3.2,<4.0",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +32,9 @@ dev = [
 f1-ingest = "telemetry_platform.cli:main"
 f1-kafka = "telemetry_platform.streaming.cli:kafka_main"
 f1-stream = "telemetry_platform.streaming.cli:stream_main"
+f1-process = "telemetry_platform.streaming.cli:process_main"
+f1-sink = "telemetry_platform.streaming.cli:sink_main"
+f1-db = "telemetry_platform.storage.cli:db_main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

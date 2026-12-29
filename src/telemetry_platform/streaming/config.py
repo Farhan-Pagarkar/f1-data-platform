@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 
 DEFAULT_BOOTSTRAP_SERVERS = "localhost:9092"
 DEFAULT_TELEMETRY_TOPIC = "f1.telemetry.raw"
+DEFAULT_PROCESSED_TOPIC = "f1.telemetry.processed"
+DEFAULT_ANOMALIES_TOPIC = "f1.telemetry.anomalies"
+DEFAULT_DEAD_LETTER_TOPIC = "f1.telemetry.dead-letter"
 DEFAULT_GROUP_ID = "f1-telemetry-monitor"
 DEFAULT_AUTO_OFFSET_RESET = "earliest"
 DEFAULT_PARTITIONS = 4
@@ -30,6 +33,9 @@ class KafkaConfig:
 
     bootstrap_servers: str = DEFAULT_BOOTSTRAP_SERVERS
     topic: str = DEFAULT_TELEMETRY_TOPIC
+    processed_topic: str = DEFAULT_PROCESSED_TOPIC
+    anomalies_topic: str = DEFAULT_ANOMALIES_TOPIC
+    dead_letter_topic: str = DEFAULT_DEAD_LETTER_TOPIC
     group_id: str = DEFAULT_GROUP_ID
     auto_offset_reset: str = DEFAULT_AUTO_OFFSET_RESET
     partitions: int = DEFAULT_PARTITIONS
@@ -46,8 +52,11 @@ class KafkaConfig:
     def __post_init__(self) -> None:
         if not self.bootstrap_servers or not self.bootstrap_servers.strip():
             raise ValueError("bootstrap_servers must be a non-empty string")
-        if not self.topic or not self.topic.strip():
-            raise ValueError("topic must be a non-empty string")
+        for attr in ("topic", "processed_topic", "anomalies_topic", "dead_letter_topic"):
+            val = getattr(self, attr)
+            if not val or not str(val).strip():
+                raise ValueError(f"{attr} must be a non-empty string")
+            object.__setattr__(self, attr, str(val).strip())
         if not self.group_id or not self.group_id.strip():
             raise ValueError("group_id must be a non-empty string")
         if self.auto_offset_reset not in {"earliest", "latest"}:
@@ -68,8 +77,17 @@ class KafkaConfig:
             raise ValueError("enable_idempotence=True requires acks='all'")
 
         object.__setattr__(self, "bootstrap_servers", self.bootstrap_servers.strip())
-        object.__setattr__(self, "topic", self.topic.strip())
         object.__setattr__(self, "group_id", self.group_id.strip())
+
+    def required_topics(self) -> tuple[str, ...]:
+        """Return unique topic names required for ingestion, processing, and storage."""
+        ordered = (
+            self.topic,
+            self.processed_topic,
+            self.anomalies_topic,
+            self.dead_letter_topic,
+        )
+        return tuple(dict.fromkeys(ordered))
 
     def to_admin_config(self) -> dict[str, Any]:
         return {
@@ -95,7 +113,7 @@ class KafkaConfig:
             "bootstrap.servers": self.bootstrap_servers,
             "group.id": self.group_id,
             "auto.offset.reset": self.auto_offset_reset,
-            # Offsets are committed explicitly after deserialization and validation succeed.
+            # Offsets are committed explicitly after output delivery or DB commit succeeds.
             "enable.auto.commit": False,
             "socket.timeout.ms": self.socket_timeout_ms,
         }
@@ -116,6 +134,9 @@ def load_kafka_config(
     *,
     bootstrap_servers: str | None = None,
     topic: str | None = None,
+    processed_topic: str | None = None,
+    anomalies_topic: str | None = None,
+    dead_letter_topic: str | None = None,
     group_id: str | None = None,
     auto_offset_reset: str | None = None,
     partitions: int | None = None,
@@ -131,6 +152,12 @@ def load_kafka_config(
         bootstrap_servers=bootstrap_servers
         or os.getenv("KAFKA_BOOTSTRAP_SERVERS", DEFAULT_BOOTSTRAP_SERVERS),
         topic=topic or os.getenv("KAFKA_TELEMETRY_TOPIC", DEFAULT_TELEMETRY_TOPIC),
+        processed_topic=processed_topic
+        or os.getenv("KAFKA_PROCESSED_TOPIC", DEFAULT_PROCESSED_TOPIC),
+        anomalies_topic=anomalies_topic
+        or os.getenv("KAFKA_ANOMALIES_TOPIC", DEFAULT_ANOMALIES_TOPIC),
+        dead_letter_topic=dead_letter_topic
+        or os.getenv("KAFKA_DEAD_LETTER_TOPIC", DEFAULT_DEAD_LETTER_TOPIC),
         group_id=group_id or os.getenv("KAFKA_GROUP_ID", DEFAULT_GROUP_ID),
         auto_offset_reset=auto_offset_reset
         or os.getenv("KAFKA_AUTO_OFFSET_RESET", DEFAULT_AUTO_OFFSET_RESET),

@@ -59,11 +59,23 @@ def test_ensure_topics_creates_missing_and_skips_existing() -> None:
     cfg = KafkaConfig(topic="f1.telemetry.raw", partitions=4, replication_factor=1)
 
     admin_new = _FakeAdmin(existing_topics=[])
-    assert ensure_topics(cfg, admin_client=admin_new) == {"f1.telemetry.raw": "created"}
-    assert len(admin_new.created) == 1
+    results_new = ensure_topics(cfg, admin_client=admin_new)
+    assert results_new == {
+        "f1.telemetry.raw": "created",
+        "f1.telemetry.processed": "created",
+        "f1.telemetry.anomalies": "created",
+        "f1.telemetry.dead-letter": "created",
+    }
+    assert len(admin_new.created) == 4
     assert admin_new.created[0].num_partitions == 4
     assert admin_new.created[0].replication_factor == 1
 
-    admin_existing = _FakeAdmin(existing_topics=["f1.telemetry.raw"])
-    assert ensure_topics(cfg, admin_client=admin_existing) == {"f1.telemetry.raw": "exists"}
-    assert admin_existing.created == []
+    admin_partial = _FakeAdmin(existing_topics=["f1.telemetry.raw", "f1.telemetry.processed"])
+    results_partial = ensure_topics(cfg, admin_client=admin_partial)
+    assert results_partial == {
+        "f1.telemetry.raw": "exists",
+        "f1.telemetry.processed": "exists",
+        "f1.telemetry.anomalies": "created",
+        "f1.telemetry.dead-letter": "created",
+    }
+    assert len(admin_partial.created) == 2
