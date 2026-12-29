@@ -19,6 +19,7 @@ dependencies = [
     "pyarrow>=15.0",
     "python-dotenv>=1.0",
     "requests>=2.30",
+    "confluent-kafka>=2.6,<3.0",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +29,8 @@ dev = [
 
 [project.scripts]
 f1-ingest = "telemetry_platform.cli:main"
+f1-kafka = "telemetry_platform.streaming.cli:kafka_main"
+f1-stream = "telemetry_platform.streaming.cli:stream_main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
