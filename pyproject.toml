@@ -21,11 +21,14 @@ dependencies = [
     "requests>=2.30",
     "confluent-kafka>=2.6,<3.0",
     "psycopg[binary]>=3.2,<4.0",
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.32,<1.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "httpx>=0.27,<1.0",
 ]
 
 [project.scripts]
@@ -35,6 +38,7 @@ f1-stream = "telemetry_platform.streaming.cli:stream_main"
 f1-process = "telemetry_platform.streaming.cli:process_main"
 f1-sink = "telemetry_platform.streaming.cli:sink_main"
 f1-db = "telemetry_platform.storage.cli:db_main"
+f1-api = "telemetry_platform.api.cli:api_main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

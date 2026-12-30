@@ -1,12 +1,17 @@
-"""CLI entrypoint for PostgreSQL database initialization (`f1-db`)."""
+"""CLI entrypoint for PostgreSQL schema init and metadata loading (`f1-db`)."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 from collections.abc import Sequence
+from pathlib import Path
 
-from telemetry_platform.storage.postgres import init_database, load_postgres_config
+from telemetry_platform.storage.postgres import (
+    init_database,
+    load_metadata_from_parquet,
+    load_postgres_config,
+)
 
 
 def _configure_logging(verbose: bool = False) -> None:
@@ -17,6 +22,15 @@ def _configure_logging(verbose: bool = False) -> None:
     )
 
 
+def _add_connection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--host", type=str, help="PostgreSQL host")
+    parser.add_argument("--port", type=int, help="PostgreSQL port")
+    parser.add_argument("--dbname", type=str, help="PostgreSQL database name")
+    parser.add_argument("--user", type=str, help="PostgreSQL username")
+    parser.add_argument("--connect-timeout", type=int, help="Connection timeout in seconds")
+    parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
+
+
 def build_db_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="f1-db",
@@ -25,12 +39,25 @@ def build_db_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     init_cmd = sub.add_parser("init", help="Create PostgreSQL tables and indexes if missing.")
-    init_cmd.add_argument("--host", type=str, help="PostgreSQL host")
-    init_cmd.add_argument("--port", type=int, help="PostgreSQL port")
-    init_cmd.add_argument("--dbname", type=str, help="PostgreSQL database name")
-    init_cmd.add_argument("--user", type=str, help="PostgreSQL username")
-    init_cmd.add_argument("--connect-timeout", type=int, help="Connection timeout in seconds")
-    init_cmd.add_argument("--verbose", action="store_true", help="Enable debug logging")
+    _add_connection_args(init_cmd)
+
+    meta_cmd = sub.add_parser(
+        "load-metadata",
+        help="Load session and driver metadata from processed Parquet files into PostgreSQL.",
+    )
+    meta_cmd.add_argument(
+        "--telemetry-file",
+        type=Path,
+        required=True,
+        help="Path to processed telemetry Parquet file",
+    )
+    meta_cmd.add_argument(
+        "--drivers-file",
+        type=Path,
+        required=True,
+        help="Path to processed drivers Parquet file",
+    )
+    _add_connection_args(meta_cmd)
     return parser
 
 
@@ -46,8 +73,17 @@ def db_main(argv: Sequence[str] | None = None) -> int:
         user=args.user,
         connect_timeout=args.connect_timeout,
     )
-    init_database(config)
-    print(f"Initialized database schema on {config.host}:{config.port}/{config.dbname}")
+
+    if args.command == "init":
+        init_database(config)
+        print(f"Initialized database schema on {config.host}:{config.port}/{config.dbname}")
+        return 0
+
+    result = load_metadata_from_parquet(args.telemetry_file, args.drivers_file, config)
+    print(
+        f"Loaded metadata for session {result['session_key']} "
+        f"({result['drivers_loaded']} drivers)"
+    )
     return 0
 
 

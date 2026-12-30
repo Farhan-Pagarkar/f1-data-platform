@@ -87,6 +87,34 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_dead_letters_origin
     ON telemetry_dead_letters (original_topic, original_partition, original_offset);
 CREATE INDEX IF NOT EXISTS idx_telemetry_dead_letters_received_at
     ON telemetry_dead_letters (received_at);
+
+CREATE TABLE IF NOT EXISTS f1_sessions (
+    session_key BIGINT PRIMARY KEY,
+    meeting_key BIGINT,
+    season INTEGER,
+    event_name TEXT,
+    session_name TEXT,
+    source TEXT,
+    started_at TIMESTAMPTZ,
+    ended_at TIMESTAMPTZ,
+    driver_count INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_f1_sessions_season
+    ON f1_sessions (season);
+CREATE INDEX IF NOT EXISTS idx_f1_sessions_event_name
+    ON f1_sessions (event_name);
+
+CREATE TABLE IF NOT EXISTS f1_session_drivers (
+    session_key BIGINT NOT NULL REFERENCES f1_sessions (session_key) ON DELETE CASCADE,
+    driver_number INTEGER NOT NULL,
+    full_name TEXT,
+    name_acronym TEXT,
+    team_name TEXT,
+    team_colour TEXT,
+    PRIMARY KEY (session_key, driver_number)
+);
 """
 
 INSERT_TELEMETRY_EVENT_SQL = """
@@ -182,6 +210,62 @@ INSERT INTO telemetry_dead_letters (
 ON CONFLICT (dead_letter_id) DO NOTHING
 """
 
+UPSERT_SESSION_SQL = """
+INSERT INTO f1_sessions (
+    session_key,
+    meeting_key,
+    season,
+    event_name,
+    session_name,
+    source,
+    started_at,
+    ended_at,
+    driver_count
+) VALUES (
+    %(session_key)s,
+    %(meeting_key)s,
+    %(season)s,
+    %(event_name)s,
+    %(session_name)s,
+    %(source)s,
+    %(started_at)s,
+    %(ended_at)s,
+    %(driver_count)s
+)
+ON CONFLICT (session_key) DO UPDATE SET
+    meeting_key = COALESCE(EXCLUDED.meeting_key, f1_sessions.meeting_key),
+    season = COALESCE(EXCLUDED.season, f1_sessions.season),
+    event_name = COALESCE(EXCLUDED.event_name, f1_sessions.event_name),
+    session_name = COALESCE(EXCLUDED.session_name, f1_sessions.session_name),
+    source = COALESCE(EXCLUDED.source, f1_sessions.source),
+    started_at = COALESCE(EXCLUDED.started_at, f1_sessions.started_at),
+    ended_at = COALESCE(EXCLUDED.ended_at, f1_sessions.ended_at),
+    driver_count = COALESCE(EXCLUDED.driver_count, f1_sessions.driver_count)
+"""
+
+UPSERT_SESSION_DRIVER_SQL = """
+INSERT INTO f1_session_drivers (
+    session_key,
+    driver_number,
+    full_name,
+    name_acronym,
+    team_name,
+    team_colour
+) VALUES (
+    %(session_key)s,
+    %(driver_number)s,
+    %(full_name)s,
+    %(name_acronym)s,
+    %(team_name)s,
+    %(team_colour)s
+)
+ON CONFLICT (session_key, driver_number) DO UPDATE SET
+    full_name = COALESCE(EXCLUDED.full_name, f1_session_drivers.full_name),
+    name_acronym = COALESCE(EXCLUDED.name_acronym, f1_session_drivers.name_acronym),
+    team_name = COALESCE(EXCLUDED.team_name, f1_session_drivers.team_name),
+    team_colour = COALESCE(EXCLUDED.team_colour, f1_session_drivers.team_colour)
+"""
+
 
 @dataclass(frozen=True)
 class PostgresConfig:
@@ -234,13 +318,27 @@ def load_postgres_config(
     """Build PostgresConfig from explicit args, environment variables, and local defaults."""
     load_dotenv(dotenv_path=dotenv_path)
     return PostgresConfig(
-        host=host or os.getenv("POSTGRES_HOST", DEFAULT_PG_HOST),
-        port=port if port is not None else int(os.getenv("POSTGRES_PORT", str(DEFAULT_PG_PORT))),
-        dbname=dbname or os.getenv("POSTGRES_DB", DEFAULT_PG_DB),
-        user=user or os.getenv("POSTGRES_USER", DEFAULT_PG_USER),
-        password=password
-        if password is not None
-        else os.getenv("POSTGRES_PASSWORD", DEFAULT_PG_PASSWORD),
+        host=host or os.getenv("POSTGRES_HOST") or os.getenv("DATABASE_HOST") or DEFAULT_PG_HOST,
+        port=(
+            port
+            if port is not None
+            else int(os.getenv("POSTGRES_PORT") or os.getenv("DATABASE_PORT") or DEFAULT_PG_PORT)
+        ),
+        dbname=dbname or os.getenv("POSTGRES_DB") or os.getenv("DATABASE_NAME") or DEFAULT_PG_DB,
+        user=user or os.getenv("POSTGRES_USER") or os.getenv("DATABASE_USER") or DEFAULT_PG_USER,
+        password=(
+            password
+            if password is not None
+            else (
+                os.getenv("POSTGRES_PASSWORD")
+                if os.getenv("POSTGRES_PASSWORD") is not None
+                else (
+                    os.getenv("DATABASE_PASSWORD")
+                    if os.getenv("DATABASE_PASSWORD") is not None
+                    else DEFAULT_PG_PASSWORD
+                )
+            )
+        ),
         connect_timeout=connect_timeout
         if connect_timeout is not None
         else int(os.getenv("POSTGRES_CONNECT_TIMEOUT", str(DEFAULT_PG_CONNECT_TIMEOUT))),
@@ -376,3 +474,172 @@ def insert_dead_letter(cursor: Any, dead_letter: dict[str, Any]) -> bool:
     }
     cursor.execute(INSERT_DEAD_LETTER_SQL, params)
     return bool(getattr(cursor, "rowcount", 0) > 0)
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return int(value)
+
+
+def _optional_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return text if text else None
+
+
+def upsert_session_metadata(cursor: Any, session: dict[str, Any]) -> None:
+    """Insert or update a session row inside an active transaction."""
+    session_key = _optional_int(session.get("session_key"))
+    if session_key is None:
+        raise ValueError("session_key is required to upsert session metadata")
+
+    params = {
+        "session_key": session_key,
+        "meeting_key": _optional_int(session.get("meeting_key")),
+        "season": _optional_int(session.get("season")),
+        "event_name": _optional_str(session.get("event_name")),
+        "session_name": _optional_str(session.get("session_name")),
+        "source": _optional_str(session.get("source")),
+        "started_at": session.get("started_at"),
+        "ended_at": session.get("ended_at"),
+        "driver_count": _optional_int(session.get("driver_count")),
+    }
+    cursor.execute(UPSERT_SESSION_SQL, params)
+
+
+def upsert_session_driver(cursor: Any, driver: dict[str, Any]) -> None:
+    """Insert or update a session driver row inside an active transaction."""
+    session_key = _optional_int(driver.get("session_key"))
+    driver_number = _optional_int(driver.get("driver_number"))
+    if session_key is None or driver_number is None:
+        raise ValueError("session_key and driver_number are required to upsert driver metadata")
+
+    params = {
+        "session_key": session_key,
+        "driver_number": driver_number,
+        "full_name": _optional_str(driver.get("full_name")),
+        "name_acronym": _optional_str(driver.get("name_acronym")),
+        "team_name": _optional_str(driver.get("team_name")),
+        "team_colour": _optional_str(driver.get("team_colour")),
+    }
+    cursor.execute(UPSERT_SESSION_DRIVER_SQL, params)
+
+
+def load_metadata_from_parquet(
+    telemetry_file: str | Any,
+    drivers_file: str | Any,
+    config: PostgresConfig,
+    *,
+    connection: Any = None,
+) -> dict[str, Any]:
+    """Read session metadata and drivers from processed Parquet files and upsert them."""
+    from pathlib import Path
+
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    from telemetry_platform.storage.parquet_store import METADATA_KEY
+
+    telemetry_path = Path(telemetry_file)
+    drivers_path = Path(drivers_file)
+    if not telemetry_path.exists():
+        raise FileNotFoundError(f"Telemetry Parquet file not found: {telemetry_path}")
+    if not drivers_path.exists():
+        raise FileNotFoundError(f"Drivers Parquet file not found: {drivers_path}")
+
+    t_table_meta = pq.read_schema(telemetry_path).metadata or {}
+    t_raw_meta = t_table_meta.get(METADATA_KEY)
+    t_meta: dict[str, Any] = json.loads(t_raw_meta.decode("utf-8")) if t_raw_meta else {}
+
+    # Read only the timestamp column to compute session time bounds.
+    started_at: str | None = None
+    ended_at: str | None = None
+    t_schema_names = set(pq.read_schema(telemetry_path).names)
+    if "timestamp" in t_schema_names:
+        ts_col = pq.read_table(telemetry_path, columns=["timestamp"]).column("timestamp")
+        if len(ts_col) > 0:
+            min_val = pc.min(ts_col).as_py()
+            max_val = pc.max(ts_col).as_py()
+            started_at = min_val.isoformat() if min_val is not None else None
+            ended_at = max_val.isoformat() if max_val is not None else None
+
+    d_table = pq.read_table(drivers_path)
+    d_raw_meta = (d_table.schema.metadata or {}).get(METADATA_KEY)
+    d_meta: dict[str, Any] = json.loads(d_raw_meta.decode("utf-8")) if d_raw_meta else {}
+    drivers_df = d_table.to_pandas()
+
+    session_key = _optional_int(t_meta.get("session_key") or d_meta.get("session_key"))
+    if session_key is None:
+        if "session_key" in drivers_df.columns and not drivers_df["session_key"].dropna().empty:
+            session_key = int(drivers_df["session_key"].dropna().iloc[0])
+    if session_key is None:
+        raise ValueError("Could not determine session_key from Parquet metadata or driver rows.")
+
+    meeting_key = _optional_int(t_meta.get("meeting_key") or d_meta.get("meeting_key"))
+    season = _optional_int(t_meta.get("season") or d_meta.get("season"))
+    event_name = _optional_str(t_meta.get("event") or d_meta.get("event"))
+    session_name = _optional_str(t_meta.get("session") or d_meta.get("session"))
+    source = _optional_str(t_meta.get("source") or d_meta.get("source"))
+
+    driver_rows: list[dict[str, Any]] = []
+    for row in drivers_df.to_dict(orient="records"):
+        row_session = _optional_int(row.get("session_key")) or session_key
+        driver_num = _optional_int(row.get("driver_number"))
+        if driver_num is None:
+            continue
+        driver_rows.append(
+            {
+                "session_key": row_session,
+                "driver_number": driver_num,
+                "full_name": _optional_str(row.get("full_name")),
+                "name_acronym": _optional_str(row.get("name_acronym")),
+                "team_name": _optional_str(row.get("team_name")),
+                "team_colour": _optional_str(row.get("team_colour")),
+            }
+        )
+
+    session_record = {
+        "session_key": session_key,
+        "meeting_key": meeting_key,
+        "season": season,
+        "event_name": event_name,
+        "session_name": session_name,
+        "source": source,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "driver_count": len(driver_rows) if driver_rows else _optional_int(t_meta.get("driver_count")),
+    }
+
+    owns_conn = connection is None
+    conn = connection if connection is not None else connect_postgres(config)
+    try:
+        with conn.cursor() as cur:
+            upsert_session_metadata(cur, session_record)
+            for drv in driver_rows:
+                upsert_session_driver(cur, drv)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        if owns_conn:
+            conn.close()
+
+    logger.info("Loaded metadata for session_key=%d (%d drivers).", session_key, len(driver_rows))
+    return {"session_key": session_key, "drivers_loaded": len(driver_rows)}
