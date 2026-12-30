@@ -63,4 +63,8 @@ Example event from the 2024 Bahrain Grand Prix Race:
 
 - **Producer**: Configured with `acks="all"`, `enable.idempotence=True`, `retries=5`, `linger.ms=10`, and `compression.type="snappy"`. Handles `BufferError` backpressure by polling until queue space opens, tracks delivery callbacks, and flushes before exit.
 - **What idempotence covers (and does not)**: Producer idempotence prevents duplicate broker writes caused by retries within a single producer session. It does **not** make re-running `f1-stream replay` across the same dataset globally exactly-once. Downstream consumers can use the deterministic `event_id` to deduplicate repeated replays.
-- **Consumer**: Runs with `enable.auto.commit=False`. Offsets are committed synchronously only after JSON decoding and schema validation pass. Malformed or invalid events are counted as rejected and are not committed. (Dead-letter queue routing is deferred to a later milestone.)
+- **Consumer**: Runs with `enable.auto.commit=False`. Offsets are committed synchronously only after JSON decoding and schema validation pass. Malformed or invalid events are counted as rejected and are not committed.
+- **Processor DLQ vs Sink DLQ**:
+  - `f1.telemetry.dead-letter`: invalid raw messages rejected by `f1-process` (from `f1.telemetry.raw`). Persisted into `telemetry_dead_letters` by `f1-sink`.
+  - `f1.telemetry.sink-dead-letter`: permanently invalid messages rejected by `f1-sink` (malformed JSON, missing required fields, invalid timestamps, bad field types, or malformed records arriving on `f1.telemetry.dead-letter`). Routing invalid DLQ records to this separate topic prevents DLQ loops.
+  - Both DLQs use `dead_letter_id = SHA-256(<original_topic>:<original_partition>:<original_offset>)`. Transient DB errors are retried with bounded exponential backoff, rolled back, and never sent to `f1.telemetry.sink-dead-letter`.

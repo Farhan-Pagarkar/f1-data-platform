@@ -67,3 +67,12 @@ def test_sink_cli_returns_nonzero_on_db_failure(monkeypatch: pytest.MonkeyPatch)
         lambda *args, **kwargs: SinkStats(consumed=1, db_failures=1),
     )
     assert stream_cli.sink_main(["consume", "--group-id", "f1-telemetry-storage"]) == 1
+
+
+def test_sink_cli_returns_nonzero_on_dlq_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        stream_cli,
+        "run_postgres_sink",
+        lambda *args, **kwargs: SinkStats(consumed=0, dlq_failures=1),
+    )
+    assert stream_cli.sink_main(["consume", "--group-id", "f1-telemetry-storage"]) == 1

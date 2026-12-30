@@ -13,6 +13,7 @@ DEFAULT_TELEMETRY_TOPIC = "f1.telemetry.raw"
 DEFAULT_PROCESSED_TOPIC = "f1.telemetry.processed"
 DEFAULT_ANOMALIES_TOPIC = "f1.telemetry.anomalies"
 DEFAULT_DEAD_LETTER_TOPIC = "f1.telemetry.dead-letter"
+DEFAULT_SINK_DEAD_LETTER_TOPIC = "f1.telemetry.sink-dead-letter"
 DEFAULT_GROUP_ID = "f1-telemetry-monitor"
 DEFAULT_AUTO_OFFSET_RESET = "earliest"
 DEFAULT_PARTITIONS = 4
@@ -36,6 +37,7 @@ class KafkaConfig:
     processed_topic: str = DEFAULT_PROCESSED_TOPIC
     anomalies_topic: str = DEFAULT_ANOMALIES_TOPIC
     dead_letter_topic: str = DEFAULT_DEAD_LETTER_TOPIC
+    sink_dead_letter_topic: str = DEFAULT_SINK_DEAD_LETTER_TOPIC
     group_id: str = DEFAULT_GROUP_ID
     auto_offset_reset: str = DEFAULT_AUTO_OFFSET_RESET
     partitions: int = DEFAULT_PARTITIONS
@@ -52,7 +54,13 @@ class KafkaConfig:
     def __post_init__(self) -> None:
         if not self.bootstrap_servers or not self.bootstrap_servers.strip():
             raise ValueError("bootstrap_servers must be a non-empty string")
-        for attr in ("topic", "processed_topic", "anomalies_topic", "dead_letter_topic"):
+        for attr in (
+            "topic",
+            "processed_topic",
+            "anomalies_topic",
+            "dead_letter_topic",
+            "sink_dead_letter_topic",
+        ):
             val = getattr(self, attr)
             if not val or not str(val).strip():
                 raise ValueError(f"{attr} must be a non-empty string")
@@ -86,6 +94,7 @@ class KafkaConfig:
             self.processed_topic,
             self.anomalies_topic,
             self.dead_letter_topic,
+            self.sink_dead_letter_topic,
         )
         return tuple(dict.fromkeys(ordered))
 
@@ -137,6 +146,7 @@ def load_kafka_config(
     processed_topic: str | None = None,
     anomalies_topic: str | None = None,
     dead_letter_topic: str | None = None,
+    sink_dead_letter_topic: str | None = None,
     group_id: str | None = None,
     auto_offset_reset: str | None = None,
     partitions: int | None = None,
@@ -158,6 +168,8 @@ def load_kafka_config(
         or os.getenv("KAFKA_ANOMALIES_TOPIC", DEFAULT_ANOMALIES_TOPIC),
         dead_letter_topic=dead_letter_topic
         or os.getenv("KAFKA_DEAD_LETTER_TOPIC", DEFAULT_DEAD_LETTER_TOPIC),
+        sink_dead_letter_topic=sink_dead_letter_topic
+        or os.getenv("KAFKA_SINK_DEAD_LETTER_TOPIC", DEFAULT_SINK_DEAD_LETTER_TOPIC),
         group_id=group_id or os.getenv("KAFKA_GROUP_ID", DEFAULT_GROUP_ID),
         auto_offset_reset=auto_offset_reset
         or os.getenv("KAFKA_AUTO_OFFSET_RESET", DEFAULT_AUTO_OFFSET_RESET),

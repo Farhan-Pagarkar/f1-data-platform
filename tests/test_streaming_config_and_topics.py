@@ -65,8 +65,9 @@ def test_ensure_topics_creates_missing_and_skips_existing() -> None:
         "f1.telemetry.processed": "created",
         "f1.telemetry.anomalies": "created",
         "f1.telemetry.dead-letter": "created",
+        "f1.telemetry.sink-dead-letter": "created",
     }
-    assert len(admin_new.created) == 4
+    assert len(admin_new.created) == 5
     assert admin_new.created[0].num_partitions == 4
     assert admin_new.created[0].replication_factor == 1
 
@@ -77,5 +78,6 @@ def test_ensure_topics_creates_missing_and_skips_existing() -> None:
         "f1.telemetry.processed": "exists",
         "f1.telemetry.anomalies": "created",
         "f1.telemetry.dead-letter": "created",
+        "f1.telemetry.sink-dead-letter": "created",
     }
-    assert len(admin_partial.created) == 2
+    assert len(admin_partial.created) == 3

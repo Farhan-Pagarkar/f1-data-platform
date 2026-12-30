@@ -40,7 +40,7 @@ OpenF1 / FastF1 -> f1-ingest -> data/raw/ and data/processed/ (Parquet)
 - **Canonical schema & quality (`processing/`)**: 11-column UTC schema (`schema_version = "1.0.0"`), separate driver metadata Parquet, and non-destructive profiling/quality reports. See [docs/data_dictionary.md](docs/data_dictionary.md).
 - **Kafka replay (`docker-compose.yml`, `f1-kafka`, `f1-stream`)**:
   - Single-node Apache Kafka `4.4.0` KRaft broker (no ZooKeeper) with persistent volume and dual listeners (`kafka:29092` internal, `localhost:9092` host).
-  - Four topics initialized explicitly via `f1-kafka topics` (auto-creation disabled): `f1.telemetry.raw`, `f1.telemetry.processed`, `f1.telemetry.anomalies`, and `f1.telemetry.dead-letter` (4 partitions, replication factor 1, 7-day default retention).
+  - Five topics initialized explicitly via `f1-kafka topics` (auto-creation disabled): `f1.telemetry.raw`, `f1.telemetry.processed`, `f1.telemetry.anomalies`, `f1.telemetry.dead-letter`, and `f1.telemetry.sink-dead-letter` (4 partitions, replication factor 1, 7-day default retention).
   - Deterministic JSON event contract ([docs/kafka_event_contract.md](docs/kafka_event_contract.md)) keyed by `<session_key>:<driver_number>`.
 - **Stream processing & anomaly detection (`f1-process consume`)**:
   - Separates structural failures (routed to `f1.telemetry.dead-letter` with original coordinates and raw payload) from signal quality anomalies (`NEGATIVE_SPEED`, `NEGATIVE_RPM`, `GEAR_OUT_OF_RANGE`, `THROTTLE_OUT_OF_RANGE`). See [docs/anomaly_rules.md](docs/anomaly_rules.md).
@@ -49,7 +49,9 @@ OpenF1 / FastF1 -> f1-ingest -> data/raw/ and data/processed/ (Parquet)
 - **PostgreSQL storage & sink (`f1-db init`, `f1-sink consume`)**:
   - `postgres:16.16-alpine3.24` in Docker Compose with persistent volume `postgres-data`, `pg_isready` health check, and environment-based credentials.
   - Plain parameterized SQL via `psycopg 3` (no ORM) creating `telemetry_events`, `telemetry_anomalies`, and `telemetry_dead_letters` with `CREATE TABLE IF NOT EXISTS` and indexes on session, driver, timestamp, anomaly rule, and severity.
-  - Sink consumes all three output topics, commits explicit DB transactions using `ON CONFLICT (...) DO NOTHING` before committing Kafka offsets, and rolls back without committing offsets on DB errors.
+  - Sink consumes `processed`, `anomalies`, and `dead-letter`. Valid messages commit PostgreSQL transactions (`ON CONFLICT (...) DO NOTHING`) before committing Kafka offsets.
+  - Permanently invalid sink messages (malformed JSON, missing fields, invalid timestamps, bad field types, or malformed records arriving on `f1.telemetry.dead-letter`) are routed to `f1.telemetry.sink-dead-letter` with `dead_letter_id = SHA-256(<topic>:<partition>:<offset>)`. Source offsets commit only after DLQ delivery confirms; this avoids both poison-message stalls and DLQ loops.
+  - Transient database errors roll back, retry with bounded exponential backoff (`--max-retries`, `--retry-backoff`), never route to the DLQ, and leave affected partitions blocked from advancing offsets past the failed record.
 - **Verified Bahrain 2024 reports** (`session_key = 9472`): [docs/profiling_report_2024_bahrain_r.md](docs/profiling_report_2024_bahrain_r.md) and [docs/quality_report_2024_bahrain_r.md](docs/quality_report_2024_bahrain_r.md).
 
 ## Delivery Guarantees
@@ -139,11 +141,11 @@ Optional live integration tests (`tests/test_kafka_integration.py` and `tests/te
 ## Known Limitations
 
 - Replays historical telemetry rather than live F1 feeds.
+- `f1.telemetry.dead-letter` holds invalid raw messages from `f1-process`; `f1.telemetry.sink-dead-letter` holds permanently invalid messages that `f1-sink` cannot persist.
 - Live Docker/Kafka/PostgreSQL integration tests were skipped on hosts without Docker installed.
 - Anomaly rules are stateless single-event range checks; spike, drift, and ML anomaly detection are not implemented.
 - OpenF1 `car_data` has no `Distance` field, and `/location` (`x`, `y`, `z`) is not yet ingested.
 - `--all-drivers` supports OpenF1 only; FastF1 requires an F1 TV account.
-- If a sink payload fails JSON or required-field validation, the sink logs and skips committing its offset rather than routing to a secondary sink DLQ.
 
 ## Planned Work
 

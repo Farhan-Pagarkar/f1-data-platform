@@ -246,8 +246,19 @@ def build_sink_parser() -> argparse.ArgumentParser:
 
     consume_cmd = sub.add_parser("consume", help="Run the PostgreSQL sink consumer.")
     consume_cmd.add_argument("--bootstrap-servers", type=str, help="Kafka bootstrap servers")
+    consume_cmd.add_argument(
+        "--sink-dead-letter-topic",
+        type=str,
+        help="Sink DLQ topic for permanently invalid messages (default: f1.telemetry.sink-dead-letter)",
+    )
     consume_cmd.add_argument("--group-id", type=str, default="f1-telemetry-storage")
     consume_cmd.add_argument("--auto-offset-reset", choices=("earliest", "latest"))
+    consume_cmd.add_argument(
+        "--max-retries", type=int, default=3, help="Transient DB retries before leaving offset uncommitted"
+    )
+    consume_cmd.add_argument(
+        "--retry-backoff", type=float, default=0.5, help="Initial retry backoff in seconds"
+    )
     consume_cmd.add_argument("--pg-host", type=str, help="PostgreSQL host")
     consume_cmd.add_argument("--pg-port", type=int, help="PostgreSQL port")
     consume_cmd.add_argument("--pg-dbname", type=str, help="PostgreSQL database name")
@@ -273,6 +284,7 @@ def sink_main(argv: Sequence[str] | None = None) -> int:
 
     kafka_config = load_kafka_config(
         bootstrap_servers=args.bootstrap_servers,
+        sink_dead_letter_topic=args.sink_dead_letter_topic,
         group_id=args.group_id,
         auto_offset_reset=args.auto_offset_reset,
     )
@@ -288,9 +300,11 @@ def sink_main(argv: Sequence[str] | None = None) -> int:
         pg_config,
         max_messages=args.max_messages,
         idle_timeout_s=args.idle_timeout,
+        max_transient_retries=args.max_retries,
+        retry_backoff_s=args.retry_backoff,
         stop_event=stop_event,
     )
-    return 1 if stats.db_failures > 0 else 0
+    return 1 if (stats.db_failures > 0 or stats.dlq_failures > 0) else 0
 
 
 if __name__ == "__main__":

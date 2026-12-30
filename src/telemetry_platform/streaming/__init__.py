@@ -36,7 +36,12 @@ from telemetry_platform.streaming.producer import (
     replay_telemetry,
     validate_replay_speed,
 )
-from telemetry_platform.streaming.sink import SinkStats, run_postgres_sink
+from telemetry_platform.streaming.sink import (
+    PermanentMessageError,
+    SinkStats,
+    run_postgres_sink,
+    validate_sink_payload,
+)
 from telemetry_platform.streaming.topics import ensure_topics
 
 __all__ = [
@@ -44,6 +49,7 @@ __all__ = [
     "EVENT_FIELDS",
     "EVENT_SCHEMA_VERSION",
     "KafkaConfig",
+    "PermanentMessageError",
     "ProcessingOutcome",
     "ProcessorStats",
     "ReplayStats",
@@ -73,4 +79,5 @@ __all__ = [
     "timestamp_to_iso_utc",
     "validate_event",
     "validate_replay_speed",
+    "validate_sink_payload",
 ]

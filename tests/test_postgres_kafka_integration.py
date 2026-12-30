@@ -48,6 +48,7 @@ def test_kafka_processor_postgres_pipeline_round_trip() -> None:
         processed_topic=f"f1.telemetry.processed.test.{suffix}",
         anomalies_topic=f"f1.telemetry.anomalies.test.{suffix}",
         dead_letter_topic=f"f1.telemetry.dlq.test.{suffix}",
+        sink_dead_letter_topic=f"f1.telemetry.sink-dlq.test.{suffix}",
         group_id=f"test-pipeline-{suffix}",
         auto_offset_reset="earliest",
         partitions=4,
